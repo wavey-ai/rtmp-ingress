@@ -166,9 +166,33 @@ impl<A: RtmpAuth> RtmpUploadIngest<A> {
             rustls_pemfile::private_key(&mut BufReader::new(key_pem))?
                 .ok_or("no private key found")?;
 
-        let config = rustls::ServerConfig::builder()
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider.kx_groups = vec![
+            rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768,
+            rustls::crypto::aws_lc_rs::kx_group::SECP256R1MLKEM768,
+            rustls::crypto::aws_lc_rs::kx_group::X25519,
+            rustls::crypto::aws_lc_rs::kx_group::SECP256R1,
+            rustls::crypto::aws_lc_rs::kx_group::SECP384R1,
+            rustls::crypto::aws_lc_rs::kx_group::MLKEM1024,
+        ];
+        for (idx, target) in [
+            rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384,
+            rustls::crypto::aws_lc_rs::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+            rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if let Some(pos) = provider.cipher_suites.iter().position(|s| *s == target) {
+                let suite = provider.cipher_suites.remove(pos);
+                provider.cipher_suites.insert(idx, suite);
+            }
+        }
+        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(certs, key)?;
+        config.ignore_client_order = true;
 
         let acceptor = TlsAcceptor::from(Arc::new(config));
 
