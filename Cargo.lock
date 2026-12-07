@@ -143,8 +143,8 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "av-upload-response"
-version = "0.1.0"
-source = "git+https://github.com/wavey-ai/web-services.git?rev=659a5e4ea629226df00fc551583c563108c14c71#659a5e4ea629226df00fc551583c563108c14c71"
+version = "0.2.0"
+source = "git+https://github.com/wavey-ai/web-services.git?rev=e5198f50a4dc6e31c407ffc2825e1a242530f57f#e5198f50a4dc6e31c407ffc2825e1a242530f57f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -173,8 +173,8 @@ dependencies = [
 
 [[package]]
 name = "av-web-service"
-version = "0.1.0"
-source = "git+https://github.com/wavey-ai/web-services.git?rev=659a5e4ea629226df00fc551583c563108c14c71#659a5e4ea629226df00fc551583c563108c14c71"
+version = "0.2.0"
+source = "git+https://github.com/wavey-ai/web-services.git?rev=e5198f50a4dc6e31c407ffc2825e1a242530f57f#e5198f50a4dc6e31c407ffc2825e1a242530f57f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -210,7 +210,7 @@ dependencies = [
  "sha2 0.11.3",
  "socket2",
  "thiserror 2.0.21",
- "tls-helpers 0.2.0 (git+https://github.com/wavey-ai/tls-helpers.git?rev=3106e9f5f71b62410b826144011057b67446a7a2)",
+ "tls-helpers 0.3.0",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -226,8 +226,8 @@ dependencies = [
 
 [[package]]
 name = "av-web-service-core"
-version = "0.1.0"
-source = "git+https://github.com/wavey-ai/web-services.git?rev=659a5e4ea629226df00fc551583c563108c14c71#659a5e4ea629226df00fc551583c563108c14c71"
+version = "0.2.0"
+source = "git+https://github.com/wavey-ai/web-services.git?rev=e5198f50a4dc6e31c407ffc2825e1a242530f57f#e5198f50a4dc6e31c407ffc2825e1a242530f57f"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1052,8 +1052,8 @@ dependencies = [
 
 [[package]]
 name = "http-pack"
-version = "0.1.0"
-source = "git+https://github.com/wavey-ai/http-pack.git?rev=a4094dc3db7a105d2f71686983ff61b68b91205e#a4094dc3db7a105d2f71686983ff61b68b91205e"
+version = "0.2.0"
+source = "git+https://github.com/wavey-ai/http-pack.git?rev=5769ea70e4f91f7e2699582b879dc0417994828a#5769ea70e4f91f7e2699582b879dc0417994828a"
 dependencies = [
  "bytes",
  "h3",
@@ -1657,7 +1657,7 @@ dependencies = [
  "chrono",
  "flate2",
  "thiserror 1.0.69",
- "tls-helpers 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tls-helpers 0.2.0",
  "tokio",
  "tracing",
  "xxhash-rust",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "rtmp-ingress"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "access-unit 0.1.5 (registry+https://github.com/rust-lang/crates.io-index)",
  "av-upload-response",
@@ -2649,8 +2649,8 @@ dependencies = [
 
 [[package]]
 name = "tls-helpers"
-version = "0.2.0"
-source = "git+https://github.com/wavey-ai/tls-helpers.git?rev=3106e9f5f71b62410b826144011057b67446a7a2#3106e9f5f71b62410b826144011057b67446a7a2"
+version = "0.3.0"
+source = "git+https://github.com/wavey-ai/tls-helpers.git?rev=63dfdb206ffe85a4a2f1c89cdd3e743a3e935e99#63dfdb206ffe85a4a2f1c89cdd3e743a3e935e99"
 dependencies = [
  "base64 0.22.1",
  "rustls 0.23.48",
