@@ -123,6 +123,7 @@ impl<A: RtmpAuth> RtmpUploadIngest<A> {
                     accept_result = listener.accept() => {
                         match accept_result {
                             Ok((stream, peer_addr)) => {
+                                let _ = stream.set_nodelay(true);
                                 let service = Arc::clone(&service);
                                 let auth = Arc::clone(&auth);
                                 tokio::spawn(async move {
@@ -184,6 +185,7 @@ impl<A: RtmpAuth> RtmpUploadIngest<A> {
                     accept_result = listener.accept() => {
                         match accept_result {
                             Ok((tcp_stream, peer_addr)) => {
+                                let _ = tcp_stream.set_nodelay(true);
                                 let service = Arc::clone(&service);
                                 let auth = Arc::clone(&auth);
                                 let acceptor = acceptor.clone();

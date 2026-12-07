@@ -43,13 +43,14 @@ pub async fn start_rtmp_listener(
                             continue;
                         }
                     };
+                    let _ = tcp.set_nodelay(true);
 
                     current_id = current_id.wrapping_add(1);
                     let out_tx = out_tx.clone();
 
                     let gatekeeper = gatekeeper.clone();
                     tokio::spawn(async move {
-                        let (tx, mut rx) = mpsc::channel::<AccessUnit>(16);
+                        let (tx, mut rx) = mpsc::channel::<AccessUnit>(256);
                         let (close_tx, _close_rx) = watch::channel(());
                         let (tx_key, rx_key) = oneshot::channel::<RtmpStreamInfo>();
 

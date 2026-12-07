@@ -19,7 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{mpsc, oneshot, watch};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 const METRICS_INTERVAL: u32 = 400;
 const RTP_NEW: &str = "RTP:NEW";
@@ -39,6 +39,8 @@ pub struct Connection {
     authed_id: Option<u64>,
     authed_key: Option<String>,
     up_counter: u32,
+    stream_announced: bool,
+    dropped_frames: u64,
 }
 
 impl Connection {
@@ -61,6 +63,8 @@ impl Connection {
             authed_id: None,
             authed_key: None,
             up_counter: 0,
+            stream_announced: false,
+            dropped_frames: 0,
         }
     }
 
@@ -266,6 +270,13 @@ impl Connection {
                     }
                 }
 
+                // Announce the stream immediately on PublishStreamRequested so
+                // encoders omitting optional RTMP `onMetaData` never deadlock
+                // waiting for `StreamMetadataChanged` (`[P1-10]`).
+                if !self.stream_announced {
+                    self.stream_announced = true;
+                    return Ok(ConnectionAction::New);
+                }
                 return Ok(ConnectionAction::None);
             }
 
@@ -276,7 +287,11 @@ impl Connection {
             } => match &self.state {
                 State::Publishing { .. } => {
                     self.metadata = Some(metadata);
-                    return Ok(ConnectionAction::New);
+                    if !self.stream_announced {
+                        self.stream_announced = true;
+                        return Ok(ConnectionAction::New);
+                    }
+                    return Ok(ConnectionAction::None);
                 }
                 _ => return Ok(ConnectionAction::Disconnect),
             },
@@ -301,7 +316,19 @@ impl Connection {
                     match self.tx.try_send(video.access_unit) {
                         Ok(_) => return Ok(ConnectionAction::None),
                         Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                            return Ok(ConnectionAction::None)
+                            self.dropped_frames = self.dropped_frames.saturating_add(1);
+                            if self.dropped_frames == 1
+                                || self.dropped_frames.is_power_of_two()
+                                || self.dropped_frames % 100 == 0
+                            {
+                                warn!(
+                                    connection_id = self.id,
+                                    stream_id = ?self.authed_id,
+                                    dropped_frames = self.dropped_frames,
+                                    "RTMP ingest access-unit channel full; dropped video frame"
+                                );
+                            }
+                            return Ok(ConnectionAction::None);
                         }
                         Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
                             return Ok(ConnectionAction::Disconnect)
@@ -348,7 +375,19 @@ impl Connection {
                 match self.tx.try_send(au) {
                     Ok(_) => return Ok(ConnectionAction::None),
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                        return Ok(ConnectionAction::None)
+                        self.dropped_frames = self.dropped_frames.saturating_add(1);
+                        if self.dropped_frames == 1
+                            || self.dropped_frames.is_power_of_two()
+                            || self.dropped_frames % 100 == 0
+                        {
+                            warn!(
+                                connection_id = self.id,
+                                stream_id = ?self.authed_id,
+                                dropped_frames = self.dropped_frames,
+                                "RTMP ingest access-unit channel full; dropped audio frame"
+                            );
+                        }
+                        return Ok(ConnectionAction::None);
                     }
                     Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
                         return Ok(ConnectionAction::Disconnect)
@@ -443,20 +482,23 @@ async fn connection_reader(
     mut stream: ReadHalf<TcpStream>,
     manager: mpsc::UnboundedSender<Bytes>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let mut buffer = BytesMut::with_capacity(4096);
+    const INITIAL_READ_CAPACITY: usize = 64 * 1024;
+    const MIN_READ_CAPACITY: usize = 16 * 1024;
+    let mut buffer = BytesMut::with_capacity(INITIAL_READ_CAPACITY);
 
     loop {
+        if buffer.capacity() < MIN_READ_CAPACITY {
+            buffer.reserve(INITIAL_READ_CAPACITY);
+        }
         let bytes_read = stream.read_buf(&mut buffer).await?;
         if bytes_read == 0 {
             break;
         }
 
-        let bytes = buffer.split_off(bytes_read);
-        if !send(&manager, buffer.freeze()) {
+        let chunk = buffer.split().freeze();
+        if !send(&manager, chunk) {
             break;
         }
-
-        buffer = bytes;
     }
 
     info!("Connection {}: Reader disconnected", connection_id);
@@ -543,5 +585,127 @@ mod tests {
         assert_eq!(parse_rtmp_aac_config(&[0xaf, 0x01, 0x11, 0x90]), None);
         assert_eq!(parse_rtmp_aac_config(&[0xaf, 0x00, 0x11]), None);
         assert_eq!(parse_rtmp_aac_config(&[0x2f, 0x00, 0x11, 0x90]), None);
+    }
+
+    #[tokio::test]
+    async fn publish_without_metadata_emits_new_once_and_metadata_does_not_duplicate() {
+        use rml_rtmp::sessions::{
+            ClientSession, ClientSessionConfig, ClientSessionEvent, ClientSessionResult,
+            PublishRequestType,
+        };
+        // Synthetic throwaway PKCS#8 Ed25519 private key PEM (RFC 8410 test vector),
+        // base64-encoded for Gatekeeper::new.
+        const RFC8410_TEST_KEY_PEM_B64: &str = concat!(
+            "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1DNENBUUF3QlFZREsyVndCQ0lFS",
+            "U5UQXl3WUdNUFVqWm1sK2l0a0d6VWpIUXd3Y29xM21lSWx5Q3lMcnF0L2wKLS0tLS",
+            "1FTkQgUFJJVkFURSBLRVktLS0tLQo="
+        );
+        let gatekeeper = Arc::new(Gatekeeper::new(RFC8410_TEST_KEY_PEM_B64).unwrap());
+        let (tx, _rx) = mpsc::channel(256);
+        let (close_tx, _close_rx) = watch::channel(());
+        let mut conn = Connection::new(1, tx, close_tx, gatekeeper);
+        let (server_session, mut server_results) =
+            ServerSession::new(ServerSessionConfig::new()).unwrap();
+        conn.session = Some(server_session);
+        let (mut server_tx, mut server_rx) = mpsc::unbounded_channel::<Packet>();
+
+        let (mut client, mut client_results) =
+            ClientSession::new(ClientSessionConfig::new()).unwrap();
+        client_results.push(client.request_connection("live".to_string()).unwrap());
+
+        let mut actions = Vec::new();
+        let mut requested_publish = false;
+        for _ in 0..8 {
+            // Deliver client outbound packets -> server Connection.
+            let mut client_bytes = Vec::new();
+            for res in client_results.drain(..) {
+                match res {
+                    ClientSessionResult::OutboundResponse(pkt) => {
+                        client_bytes.extend_from_slice(&pkt.bytes);
+                    }
+                    ClientSessionResult::RaisedEvent(ClientSessionEvent::ConnectionRequestAccepted) => {
+                        if !requested_publish {
+                            requested_publish = true;
+                            let pub_res = client
+                                .request_publishing("test-stream".to_string(), PublishRequestType::Live)
+                                .unwrap();
+                            if let ClientSessionResult::OutboundResponse(pkt) = pub_res {
+                                client_bytes.extend_from_slice(&pkt.bytes);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !client_bytes.is_empty() {
+                let more = conn.session.as_mut().unwrap().handle_input(&client_bytes).unwrap();
+                server_results.extend(more);
+            }
+            let action = conn
+                .handle_session_results(&mut server_results, &mut server_tx)
+                .unwrap();
+            if action != ConnectionAction::None {
+                actions.push(action);
+            }
+            // Deliver server outbound packets -> client.
+            let mut server_bytes = Vec::new();
+            while let Ok(pkt) = server_rx.try_recv() {
+                server_bytes.extend_from_slice(&pkt.bytes);
+            }
+            if !server_bytes.is_empty() {
+                client_results.extend(client.handle_input(&server_bytes).unwrap());
+            }
+            if conn.stream_announced {
+                break;
+            }
+        }
+
+        // PublishStreamRequested alone (with ZERO onMetaData sent) announced the stream once.
+        assert!(conn.stream_announced);
+        assert_eq!(actions, vec![ConnectionAction::New]);
+
+        // Subsequent optional onMetaData updates metadata without re-emitting ConnectionAction::New.
+        let mut new_results = Vec::new();
+        let action2 = conn
+            .handle_raised_event(
+                ServerSessionEvent::StreamMetadataChanged {
+                    app_name: "live".to_string(),
+                    stream_key: "test-stream".to_string(),
+                    metadata: StreamMetadata::new(),
+                },
+                &mut new_results,
+                server_tx,
+            )
+            .unwrap();
+        assert_eq!(action2, ConnectionAction::None);
+        assert!(conn.metadata.is_some());
+    }
+
+    #[tokio::test]
+    async fn connection_reader_handles_large_payload_without_zero_capacity_trap() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload: Vec<u8> = (0..(128 * 1024)).map(|i| (i % 251) as u8).collect();
+        let expected = payload.clone();
+
+        let writer_task = tokio::spawn(async move {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let _ = client.set_nodelay(true);
+            client.write_all(&payload).await.unwrap();
+            client.shutdown().await.unwrap();
+        });
+
+        let (server, _) = listener.accept().await.unwrap();
+        let _ = server.set_nodelay(true);
+        let (read_half, _write_half) = tokio::io::split(server);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        connection_reader(1, read_half, tx).await.unwrap();
+        writer_task.await.unwrap();
+
+        let mut received = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            received.extend_from_slice(&chunk);
+        }
+        assert_eq!(received, expected);
     }
 }
